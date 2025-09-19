@@ -1,0 +1,160 @@
+-- Services
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local Player = Players.LocalPlayer
+local PlayerGui = Player:WaitForChild("PlayerGui")
+
+-- Prevent duplicates
+if PlayerGui:FindFirstChild("CustomSnapGui") then
+    return
+end
+
+-- === GUI SETUP ===
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "CustomSnapGui"
+screenGui.Parent = PlayerGui
+screenGui.ResetOnSpawn = false
+
+-- === BUTTON ===
+local snapButton = Instance.new("TextButton")
+snapButton.Size = UDim2.new(0, 280, 0, 40)
+snapButton.Position = UDim2.new(1, -290, 0, 10) -- top-right
+snapButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+snapButton.BackgroundTransparency = 0.5
+snapButton.Text = "Instant loop dash / Kiba tech V3"
+snapButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+snapButton.Font = Enum.Font.Garamond
+snapButton.TextSize = 20
+snapButton.TextStrokeTransparency = 0.8
+snapButton.Parent = screenGui
+snapButton.Active = true
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 8)
+corner.Parent = snapButton
+
+-- === DRAGGING WITH CLAMPING ===
+local dragging = false
+local dragInput, dragStart, startPos
+
+local function update(input)
+    local delta = input.Position - dragStart
+    local newPos = UDim2.new(
+        startPos.X.Scale, startPos.X.Offset + delta.X,
+        startPos.Y.Scale, startPos.Y.Offset + delta.Y
+    )
+
+    -- Clamp inside screen
+    local guiSize = screenGui.AbsoluteSize
+    local btnSize = snapButton.AbsoluteSize
+
+    local minX, maxX = 0, guiSize.X - btnSize.X
+    local minY, maxY = 0, guiSize.Y - btnSize.Y
+
+    local clampedX = math.clamp(newPos.X.Offset, minX, maxX)
+    local clampedY = math.clamp(newPos.Y.Offset, minY, maxY)
+
+    snapButton.Position = UDim2.new(0, clampedX, 0, clampedY)
+end
+
+snapButton.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true
+        dragStart = input.Position
+        startPos = snapButton.Position
+
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end
+end)
+
+snapButton.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement then
+        dragInput = input
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and input == dragInput then
+        update(input)
+    end
+end)
+
+-- === TARGET LOGIC ===
+local function getNearestTarget()
+    local character = Player.Character
+    if not character then return nil end
+    local hrp = character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return nil end
+
+    local nearestTarget
+    local shortestDistance = math.huge
+
+    -- Players
+    for _, otherPlayer in pairs(Players:GetPlayers()) do
+        if otherPlayer ~= Player and otherPlayer.Character then
+            local otherHRP = otherPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if otherHRP then
+                local dist = (hrp.Position - otherHRP.Position).Magnitude
+                if dist < shortestDistance then
+                    shortestDistance = dist
+                    nearestTarget = otherHRP
+                end
+            end
+        end
+    end
+
+    -- NPCs
+    for _, npc in pairs(Workspace:GetDescendants()) do
+        if npc:IsA("Model") and npc:FindFirstChildOfClass("Humanoid") and not Players:GetPlayerFromCharacter(npc) then
+            local npcHRP = npc:FindFirstChild("HumanoidRootPart")
+            if npcHRP then
+                local dist = (hrp.Position - npcHRP.Position).Magnitude
+                if dist < shortestDistance then
+                    shortestDistance = dist
+                    nearestTarget = npcHRP
+                end
+            end
+        end
+    end
+
+    return nearestTarget
+end
+
+-- === SNAP FUNCTION ===
+local function snapUnderAndFaceTarget()
+    local targetHRP = getNearestTarget()
+    if targetHRP then
+        local character = Player.Character or Player.CharacterAdded:Wait()
+        local hrp = character:WaitForChild("HumanoidRootPart")
+        local offset = Vector3.new(0, -1.5, 0)
+
+        hrp.CFrame = CFrame.new(targetHRP.Position + offset, targetHRP.Position)
+
+        -- Trigger dash input
+        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
+        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Q, false, game)
+
+        -- Small follow-up lock
+        local followTime, elapsed, step = 0.5, 0, 0.03
+        while elapsed < followTime do
+            if targetHRP.Parent then
+                hrp.CFrame = CFrame.new(targetHRP.Position + offset, targetHRP.Position)
+            end
+            elapsed += step
+            task.wait(step)
+        end
+    else
+        warn("No nearby players or NPCs found.")
+    end
+end
+
+-- === BUTTON ACTION ===
+snapButton.MouseButton1Click:Connect(snapUnderAndFaceTarget)
